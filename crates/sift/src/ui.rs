@@ -34,14 +34,14 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
     ReleaseCapture, TrackMouseEvent, TME_LEAVE, TRACKMOUSEEVENT,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    CreateWindowExW, DefWindowProcW, GetSystemMetrics, KillTimer, LoadCursorW, PostMessageW,
-    RegisterClassW, SendMessageW, SetCursor, SetForegroundWindow, SetTimer, SetWindowPos,
-    ShowWindow, HTCAPTION, HWND_TOP, IDC_ARROW, IDC_HAND, SM_CXSCREEN, SM_CYSCREEN, SWP_NOZORDER,
-    SW_HIDE, SW_RESTORE, SW_SHOW, WM_APP, WM_CLOSE, WM_ERASEBKGND, WM_LBUTTONDOWN, WM_LBUTTONUP,
-    WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_NCLBUTTONDOWN, WM_PAINT, WM_SETCURSOR, WM_TIMER, WNDCLASSW,
-    WS_EX_APPWINDOW, WS_POPUP,
+    CreateWindowExW, DefWindowProcW, GetSystemMetrics, KillTimer, LoadCursorW, LoadImageW,
+    PostMessageW, RegisterClassW, SendMessageW, SetCursor, SetForegroundWindow, SetTimer,
+    SetWindowPos, ShowWindow, HICON, HTCAPTION, HWND_TOP, IDC_ARROW, IDC_HAND, IMAGE_ICON,
+    LR_DEFAULTCOLOR, SM_CXSCREEN, SM_CYSCREEN, SWP_NOZORDER, SW_HIDE, SW_RESTORE, SW_SHOW, WM_APP,
+    WM_CLOSE, WM_ERASEBKGND, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_MOUSEWHEEL,
+    WM_NCLBUTTONDOWN, WM_PAINT, WM_SETCURSOR, WM_TIMER, WNDCLASSW, WS_EX_APPWINDOW, WS_POPUP,
 };
-use windows_core::{w, Result};
+use windows_core::{w, PCWSTR, Result};
 
 pub const MAIN_WINDOW_CLASS: windows_core::PCWSTR = w!("SiftMainControlWindow");
 pub const WM_APP_SHOW_WINDOW: u32 = WM_APP + 20;
@@ -343,9 +343,20 @@ impl ControlWindow {
     ) -> Result<Self> {
         unsafe {
             let hinst: HINSTANCE = GetModuleHandleW(None)?.into();
+            let app_icon = LoadImageW(
+                hinst,
+                PCWSTR(1 as *const u16),
+                IMAGE_ICON,
+                0,
+                0,
+                LR_DEFAULTCOLOR,
+            )
+            .map(|h| HICON(h.0))
+            .unwrap_or_default();
             let wc = WNDCLASSW {
                 lpfnWndProc: Some(control_wndproc),
                 hInstance: hinst,
+                hIcon: app_icon,
                 hCursor: LoadCursorW(None, IDC_ARROW).unwrap_or_default(),
                 lpszClassName: MAIN_WINDOW_CLASS,
                 ..Default::default()
