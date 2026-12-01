@@ -11,6 +11,7 @@ use overlay::OverlayWindow;
 use sift_core::config::SiftConfig;
 use std::cell::RefCell;
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::Mutex;
 use std::time::Instant;
 use ui::{
@@ -26,15 +27,17 @@ use windows::Win32::UI::HiDpi::{
     SetProcessDpiAwarenessContext, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2,
 };
 use windows::Win32::UI::Shell::{
-    Shell_NotifyIconW, NIF_ICON, NIF_MESSAGE, NIF_TIP, NIM_ADD, NIM_DELETE, NOTIFYICONDATAW,
+    Shell_NotifyIconW, NIF_ICON, NIF_MESSAGE, NIF_TIP, NIM_ADD, NIM_DELETE, NIM_MODIFY,
+    NOTIFYICONDATAW,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     AppendMenuW, CreatePopupMenu, CreateWindowExW, DefWindowProcW, DestroyMenu, DispatchMessageW,
-    FindWindowW, GetCursorPos, GetMessageW, GetSystemMetrics, LoadIconW, LoadImageW, PostMessageW,
-    PostQuitMessage, RegisterClassW, SetForegroundWindow, SetTimer, TrackPopupMenu,
-    TranslateMessage, HICON, HWND_MESSAGE, IDI_APPLICATION, IMAGE_ICON, LR_DEFAULTCOLOR,
-    MF_SEPARATOR, MF_STRING, MSG, SM_CXSMICON, SM_CYSMICON, TPM_BOTTOMALIGN, TPM_LEFTALIGN, WM_APP,
-    WM_COMMAND, WM_DESTROY, WM_LBUTTONDBLCLK, WM_LBUTTONUP, WM_RBUTTONUP, WM_TIMER, WNDCLASSW,
+    FindWindowW, GetCursorPos, GetMessageW, GetSystemMetrics, KillTimer, LoadIconW, LoadImageW,
+    PostMessageW, PostQuitMessage, RegisterClassW, RegisterWindowMessageW, SetForegroundWindow,
+    SetTimer, TrackPopupMenu, TranslateMessage, HICON, IDI_APPLICATION, IMAGE_ICON,
+    LR_DEFAULTCOLOR, MF_SEPARATOR, MF_STRING, MSG, SM_CXSMICON, SM_CYSMICON, TPM_BOTTOMALIGN,
+    TPM_LEFTALIGN, WM_APP, WM_COMMAND, WM_DESTROY, WM_LBUTTONDBLCLK, WM_LBUTTONUP, WM_RBUTTONUP,
+    WM_TIMER, WNDCLASSW, WS_EX_TOOLWINDOW,
 };
 use windows_core::{w, PCWSTR, Result};
 use worker::{FrameWorker, WM_APP_FRAMES_READY};
@@ -45,6 +48,7 @@ const WM_APP_TASK_DONE: u32 = WM_APP + 11;
 const WM_APP_TASK_PROGRESS: u32 = WM_APP + 12;
 
 const POLL_TIMER_ID: usize = 100;
+const TRAY_RETRY_TIMER_ID: usize = 101;
 const POLL_INTERVAL_MS: u32 = 85;
 const HOVER_DWELL_MS: u128 = 220;
 const CURSOR_JITTER_PX: i32 = 5;
@@ -53,6 +57,7 @@ const CMD_OPEN: usize = 1000;
 const CMD_TOGGLE_PAUSE: usize = 1001;
 const CMD_EXIT: usize = 1005;
 
+static WM_TASKBAR_CREATED: AtomicU32 = AtomicU32::new(0);
 static TASK_RESULT_MSG: Mutex<Option<String>> = Mutex::new(None);
 
 struct AppState {
@@ -135,8 +140,14 @@ fn run() -> Result<()> {
         };
         RegisterClassW(&wc);
 
+        WM_TASKBAR_CREATED.store(
+            RegisterWindowMessageW(w!("TaskbarCreated")),
+            Ordering::Relaxed,
+        );
+
+        // Hidden top-level window (not HWND_MESSAGE) so Windows delivers TaskbarCreated broadcasts.
         let tray_hwnd = CreateWindowExW(
-            Default::default(),
+            WS_EX_TOOLWINDOW,
             TRAY_CLASS,
             w!("Sift"),
             Default::default(),
@@ -144,7 +155,7 @@ fn run() -> Result<()> {
             0,
             0,
             0,
-            HWND_MESSAGE,
+            None,
             None,
             hinst,
             None,
@@ -445,7 +456,9 @@ unsafe fn add_tray_icon(hwnd: HWND) { unsafe {
     let tip: Vec<u16> = "Sift".encode_utf16().collect();
     let len = tip.len().min(nid.szTip.len() - 1);
     nid.szTip[..len].copy_from_slice(&tip[..len]);
-    let _ = Shell_NotifyIconW(NIM_ADD, &nid);
+    if !Shell_NotifyIconW(NIM_ADD, &nid).as_bool() {
+        let _ = Shell_NotifyIconW(NIM_MODIFY, &nid);
+    }
 }}
 
 unsafe fn remove_tray_icon(hwnd: HWND) { unsafe {
@@ -565,9 +578,21 @@ unsafe extern "system" fn tray_wndproc(
     wparam: WPARAM,
     lparam: LPARAM,
 ) -> LRESULT { unsafe {
+    let tb_created = WM_TASKBAR_CREATED.load(Ordering::Relaxed);
+    if tb_created != 0 && msg == tb_created {
+        add_tray_icon(hwnd);
+        let _ = SetTimer(hwnd, TRAY_RETRY_TIMER_ID, 1500, None);
+        return LRESULT(0);
+    }
+
     match msg {
         WM_TIMER if wparam.0 == POLL_TIMER_ID => {
             on_poll_tick();
+            LRESULT(0)
+        }
+        WM_TIMER if wparam.0 == TRAY_RETRY_TIMER_ID => {
+            let _ = KillTimer(hwnd, TRAY_RETRY_TIMER_ID);
+            add_tray_icon(hwnd);
             LRESULT(0)
         }
         WM_APP_FRAMES_READY => {
@@ -621,6 +646,7 @@ unsafe extern "system" fn tray_wndproc(
                 }
             });
             add_tray_icon(hwnd);
+            let _ = SetTimer(hwnd, TRAY_RETRY_TIMER_ID, 1500, None);
             LRESULT(0)
         }
         WM_TRAY_ICON => {
