@@ -133,12 +133,10 @@ impl OverlayWindow {
             return;
         }
 
-        let in_place = hover.in_place && cfg.preview_size == PreviewSize::Off;
         let (x, y, win_w, win_h) = compute_overlay_rect(
             hover,
             first.width,
             first.height,
-            in_place,
             cfg.preview_size,
         );
         let mut bitmaps = Vec::with_capacity(raw_frames.len());
@@ -199,19 +197,9 @@ fn compute_overlay_rect(
     hover: &HoveredVideo,
     src_w: u32,
     src_h: u32,
-    in_place: bool,
     size: PreviewSize,
 ) -> (i32, i32, i32, i32) {
     let aspect = src_w as f64 / src_h as f64;
-    if in_place {
-        let avail_w = (hover.thumb_rect.right - hover.thumb_rect.left).max(48);
-        let avail_h = (hover.thumb_rect.bottom - hover.thumb_rect.top).max(48);
-        let (w, h) = fit_aspect(avail_w, avail_h, aspect);
-        let x = hover.thumb_rect.left + (avail_w - w) / 2;
-        let y = hover.thumb_rect.top + (avail_h - h) / 2;
-        return (x, y, w, h);
-    }
-
     let (target_w, min_h, max_h, _) = size.dimensions();
     let (w, h) = if aspect >= 1.0 {
         let h = ((target_w as f64 / aspect).round() as i32).clamp(min_h, max_h);
@@ -236,19 +224,6 @@ fn compute_overlay_rect(
     x = x.clamp(work.left + 6, (work.right - w - 6).max(work.left + 6));
     y = y.clamp(work.top + 6, (work.bottom - h - 6).max(work.top + 6));
     (x, y, w, h)
-}
-
-fn fit_aspect(max_w: i32, max_h: i32, aspect: f64) -> (i32, i32) {
-    let box_aspect = max_w as f64 / max_h as f64;
-    if aspect >= box_aspect {
-        let w = max_w;
-        let h = ((w as f64 / aspect).round() as i32).max(16);
-        (w, h)
-    } else {
-        let h = max_h;
-        let w = ((h as f64 * aspect).round() as i32).max(16);
-        (w, h)
-    }
 }
 
 fn monitor_work_area(pt: POINT) -> RECT {

@@ -171,8 +171,9 @@ fn download_latest_dll(
 }
 
 unsafe fn fetch_github_dll_bytes(on_progress: &mut impl FnMut(u32)) -> Result<Vec<u8>, String> { unsafe {
+    let ua = HSTRING::from(concat!("Sift/", env!("CARGO_PKG_VERSION")));
     let session = WinHttpHandle(WinHttpOpen(
-        w!("Sift/0.0.1"),
+        &ua,
         WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY,
         PCWSTR::null(),
         PCWSTR::null(),

@@ -47,25 +47,22 @@ impl CycleSpeed {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[repr(u32)]
 pub enum PreviewSize {
-    Off = 0,
-    Small = 1,
-    Medium = 2,
-    Large = 3,
+    Small = 0,
+    Medium = 1,
+    Large = 2,
 }
 
 impl PreviewSize {
     pub fn from_u32(v: u32) -> Self {
         match v {
-            1 => Self::Small,
-            2 => Self::Medium,
-            3 => Self::Large,
-            _ => Self::Off,
+            1 => Self::Medium,
+            2 => Self::Large,
+            _ => Self::Small,
         }
     }
 
     pub fn label(self) -> &'static str {
         match self {
-            Self::Off => "Off",
             Self::Small => "Small",
             Self::Medium => "Medium",
             Self::Large => "Large",
@@ -75,10 +72,9 @@ impl PreviewSize {
     /// Returns `(target_width, min_height, max_height, cache_max_dim)` for floating preview.
     pub fn dimensions(self) -> (i32, i32, i32, u32) {
         match self {
-            Self::Off => (220, 96, 180, 280),
-            Self::Small => (300, 120, 240, 340),
-            Self::Medium => (440, 160, 330, 480),
-            Self::Large => (600, 200, 440, 640),
+            Self::Small => (260, 110, 210, 320),
+            Self::Medium => (420, 150, 320, 480),
+            Self::Large => (580, 200, 440, 640),
         }
     }
 }
@@ -103,7 +99,7 @@ impl Default for SiftConfig {
             frame_count: DEFAULT_FRAME_COUNT,
             default_frame: centered_frame_index(DEFAULT_FRAME_COUNT),
             show_progress_bar: true,
-            preview_size: PreviewSize::Off,
+            preview_size: PreviewSize::Small,
         }
     }
 }
@@ -139,7 +135,7 @@ impl SiftConfig {
                 cfg.preview_size = if v != 0 {
                     PreviewSize::Medium
                 } else {
-                    PreviewSize::Off
+                    PreviewSize::Small
                 };
             }
             let _ = RegCloseKey(hkey);

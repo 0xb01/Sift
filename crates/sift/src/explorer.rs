@@ -6,8 +6,7 @@ use windows::Win32::System::Com::{
 };
 use windows_core::VARIANT;
 use windows::Win32::UI::Accessibility::{
-    CUIAutomation, IUIAutomation, IUIAutomationElement, TreeScope_Children,
-    UIA_ControlTypePropertyId, UIA_DataItemControlTypeId, UIA_ImageControlTypeId,
+    CUIAutomation, IUIAutomation, IUIAutomationElement, UIA_DataItemControlTypeId,
     UIA_ListItemControlTypeId,
 };
 use windows::Win32::UI::Shell::{
@@ -25,10 +24,6 @@ pub struct HoveredVideo {
     pub path: PathBuf,
     /// Full Explorer list-item bounds (cursor leaving this hides overlay).
     pub item_rect: RECT,
-    /// Thumbnail image rect when in icon/tile view; equals `item_rect` in list/details view.
-    pub thumb_rect: RECT,
-    /// True when thumbnail is large enough to animate directly in place.
-    pub in_place: bool,
 }
 
 pub struct ExplorerProbe {
@@ -77,16 +72,9 @@ impl ExplorerProbe {
                 return None;
             }
 
-            let (thumb_rect, in_place) = match self.find_thumbnail_rect(&item) {
-                Some(r) if (r.right - r.left) >= 56 && (r.bottom - r.top) >= 56 => (r, true),
-                _ => (item_rect, false),
-            };
-
             Some(HoveredVideo {
                 path: video_path,
                 item_rect,
-                thumb_rect,
-                in_place,
             })
         }
     }
@@ -106,23 +94,6 @@ impl ExplorerProbe {
             }
         }
         None
-    }}
-
-    unsafe fn find_thumbnail_rect(&self, item: &IUIAutomationElement) -> Option<RECT> { unsafe {
-        let cond = self
-            .uia
-            .CreatePropertyCondition(
-                UIA_ControlTypePropertyId,
-                &VARIANT::from(UIA_ImageControlTypeId.0),
-            )
-            .ok()?;
-        let img = item.FindFirst(TreeScope_Children, &cond).ok()?;
-        let r = img.CurrentBoundingRectangle().ok()?;
-        if r.right > r.left && r.bottom > r.top {
-            Some(r)
-        } else {
-            None
-        }
     }}
 }
 

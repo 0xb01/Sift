@@ -192,10 +192,9 @@ impl UiAction {
             Self::SetFrameCount(c) => 20 + (c.clamp(MIN_FRAME_COUNT, MAX_FRAME_COUNT) as usize),
             Self::SetDefaultFrame(f) => 40 + (f.min(MAX_FRAME_COUNT - 1) as usize),
             Self::ToggleProgressBar => 60,
-            Self::SetPreviewSize(PreviewSize::Off) => 61,
-            Self::SetPreviewSize(PreviewSize::Small) => 62,
-            Self::SetPreviewSize(PreviewSize::Medium) => 63,
-            Self::SetPreviewSize(PreviewSize::Large) => 64,
+            Self::SetPreviewSize(PreviewSize::Small) => 61,
+            Self::SetPreviewSize(PreviewSize::Medium) => 62,
+            Self::SetPreviewSize(PreviewSize::Large) => 63,
             Self::OpenGithub => 65,
             Self::ToggleInstall => 70,
             Self::CleanThumbnails => 71,
@@ -214,10 +213,9 @@ impl UiAction {
             22..=30 => Some(Self::SetFrameCount((v - 20) as u8)),
             40..=49 => Some(Self::SetDefaultFrame((v - 40) as u8)),
             60 => Some(Self::ToggleProgressBar),
-            61 => Some(Self::SetPreviewSize(PreviewSize::Off)),
-            62 => Some(Self::SetPreviewSize(PreviewSize::Small)),
-            63 => Some(Self::SetPreviewSize(PreviewSize::Medium)),
-            64 => Some(Self::SetPreviewSize(PreviewSize::Large)),
+            61 => Some(Self::SetPreviewSize(PreviewSize::Small)),
+            62 => Some(Self::SetPreviewSize(PreviewSize::Medium)),
+            63 => Some(Self::SetPreviewSize(PreviewSize::Large)),
             65 => Some(Self::OpenGithub),
             70 => Some(Self::ToggleInstall),
             71 => Some(Self::CleanThumbnails),
@@ -686,7 +684,7 @@ struct Layout {
     prog_hit: D2D_RECT_F,
     prog_toggle: D2D_RECT_F,
     size_track: D2D_RECT_F,
-    size_segs: [D2D_RECT_F; 4],
+    size_segs: [D2D_RECT_F; 3],
     about_link: D2D_RECT_F,
     // Action buttons OUTSIDE config panel
     btn_top: D2D_RECT_F,
@@ -760,9 +758,9 @@ fn compute_layout() -> Layout {
     let prog_toggle = rect_f(in_r - tog_w, 276.0, in_r, 276.0 + tog_h);
     let prog_hit = rect_f(in_l, 270.0, in_r, 318.0);
 
-    // 6. Bigger Preview segmented selector (Off | Small | Medium | Large)
+    // 6. Bigger Preview segmented selector (Small | Medium | Large)
     let size_track = rect_f(in_l, 370.0, in_r, 396.0);
-    let sz_w = (size_track.right - size_track.left - seg_pad * 2.0) / 4.0;
+    let sz_w = (size_track.right - size_track.left - seg_pad * 2.0) / 3.0;
     let size_segs = [
         rect_f(
             size_track.left + seg_pad,
@@ -778,12 +776,6 @@ fn compute_layout() -> Layout {
         ),
         rect_f(
             size_track.left + seg_pad + sz_w * 2.0,
-            size_track.top + seg_pad,
-            size_track.left + seg_pad + sz_w * 3.0,
-            size_track.bottom - seg_pad,
-        ),
-        rect_f(
-            size_track.left + seg_pad + sz_w * 3.0,
             size_track.top + seg_pad,
             size_track.right - seg_pad,
             size_track.bottom - seg_pad,
@@ -935,8 +927,7 @@ fn hit_test(
             if pt_in(l.prog_hit, x, cy) {
                 return Some(UiAction::ToggleProgressBar);
             }
-            const SIZES: [PreviewSize; 4] = [
-                PreviewSize::Off,
+            const SIZES: [PreviewSize; 3] = [
                 PreviewSize::Small,
                 PreviewSize::Medium,
                 PreviewSize::Large,
@@ -1405,7 +1396,7 @@ unsafe fn render_ui() { unsafe {
             sub_enabled,
         );
 
-        // Row 6: Bigger Preview animated segmented selector (Off | Small | Medium | Large)
+        // Row 6: Bigger Preview animated segmented selector (Small | Medium | Large)
         d2d_text(rt, "Bigger Preview", &f.bold, rect_f(in_l, 330.0, in_r, 348.0), row_title_col);
         d2d_text(
             rt,
@@ -1416,7 +1407,7 @@ unsafe fn render_ui() { unsafe {
         );
         d2d_round_box(rt, l.size_track, 7.0, seg_track_col, Some(seg_border_col));
 
-        let sz_w = (l.size_track.right - l.size_track.left - seg_pad * 2.0) / 4.0;
+        let sz_w = (l.size_track.right - l.size_track.left - seg_pad * 2.0) / 3.0;
         let sz_pill_l = l.size_track.left + seg_pad + st.anim_size * sz_w;
         let sz_pill = rect_f(
             sz_pill_l,
@@ -1424,9 +1415,8 @@ unsafe fn render_ui() { unsafe {
             sz_pill_l + sz_w,
             l.size_track.bottom - seg_pad,
         );
-        let size_labels = ["Off", "Small", "Medium", "Large"];
-        const SIZES: [PreviewSize; 4] = [
-            PreviewSize::Off,
+        let size_labels = ["Small", "Medium", "Large"];
+        const SIZES: [PreviewSize; 3] = [
             PreviewSize::Small,
             PreviewSize::Medium,
             PreviewSize::Large,

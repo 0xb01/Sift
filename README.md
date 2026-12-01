@@ -2,6 +2,8 @@
 
 Want to preview media without opening it? Sift can give you the power to hover over media files and see the frames as previews!
 
+![Sift preview](assets/preview.png)
+
 App is created using Rust, is lightweight, and lives in your system tray.
 
 Some settings that Sift has:
