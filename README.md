@@ -10,7 +10,7 @@ Some settings that Sift has:
 - Want bigger previews? Sure, you can choose from small to large!
 
 How to use:
-- Download the latest version of the app in the [Releases](https://github.com/0xb01/Sift/releases) page.
-- Open the app and press "Install" to grab the latest version of `sift_thumb.dll` and install it automatically for you.
-- Customize how you want the app to behave.
-- Apply & Clean Thumbnail Cache
+1. Download the latest version of the app in the [Releases](https://github.com/0xb01/Sift/releases) page.
+2. Open the app and press "Install" to grab the latest version of `sift_thumb.dll` and install it automatically for you.
+3. Customize how you want the app to behave.
+4. Apply & Clean Thumbnail Cache
