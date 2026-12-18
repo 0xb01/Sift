@@ -11,9 +11,10 @@ use windows::Win32::Graphics::Gdi::{
 };
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::WindowsAndMessaging::{
-    CreateWindowExW, DefWindowProcW, KillTimer, RegisterClassW, SetTimer, SetWindowPos, ShowWindow,
-    HWND_TOPMOST, SWP_NOACTIVATE, SW_HIDE, SW_SHOWNOACTIVATE, WM_ERASEBKGND, WM_PAINT, WM_TIMER,
-    WNDCLASSW, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_EX_TRANSPARENT, WS_POPUP,
+    CreateWindowExW, DefWindowProcW, GetForegroundWindow, KillTimer, RegisterClassW, SetTimer,
+    SetWindowPos, ShowWindow, HWND_TOPMOST, SWP_NOACTIVATE, SW_HIDE, SW_SHOWNOACTIVATE,
+    WM_ERASEBKGND, WM_PAINT, WM_TIMER, WNDCLASSW, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW,
+    WS_EX_TOPMOST, WS_EX_TRANSPARENT, WS_POPUP,
 };
 use windows_core::{w, Result};
 
@@ -31,6 +32,8 @@ struct OverlayState {
     show_progress_bar: bool,
     active_path: Option<PathBuf>,
     active_item_rect: RECT,
+    active_root: HWND,
+    active_fg: HWND,
 }
 
 impl OverlayState {
@@ -44,6 +47,8 @@ impl OverlayState {
             show_progress_bar: true,
             active_path: None,
             active_item_rect: RECT::default(),
+            active_root: HWND::default(),
+            active_fg: HWND::default(),
         }
     }
 
@@ -102,6 +107,10 @@ impl OverlayWindow {
         }
     }
 
+    pub fn hwnd(&self) -> HWND {
+        self.hwnd
+    }
+
     pub fn is_visible(&self) -> bool {
         STATE.with(|s| s.borrow().visible)
     }
@@ -110,19 +119,23 @@ impl OverlayWindow {
         STATE.with(|s| s.borrow().active_path.clone())
     }
 
-    pub fn contains_cursor(&self, pt: POINT) -> bool {
-        STATE.with(|s| {
+    pub fn should_stay_visible(&self, pt: POINT, cur_fg: HWND) -> bool {
+        let (visible, r, active_root, active_fg) = STATE.with(|s| {
             let st = s.borrow();
-            if !st.visible {
-                return false;
-            }
-            let r = st.active_item_rect;
-            const PAD: i32 = 4;
-            pt.x >= r.left - PAD
-                && pt.x <= r.right + PAD
-                && pt.y >= r.top - PAD
-                && pt.y <= r.bottom + PAD
-        })
+            (st.visible, st.active_item_rect, st.active_root, st.active_fg)
+        });
+        if !visible {
+            return false;
+        }
+        const PAD: i32 = 4;
+        if pt.x < r.left - PAD || pt.x > r.right + PAD || pt.y < r.top - PAD || pt.y > r.bottom + PAD
+        {
+            return false;
+        }
+        if !cur_fg.0.is_null() && cur_fg != active_fg && cur_fg != active_root {
+            return false;
+        }
+        crate::explorer::is_cursor_on_window(pt, active_root, self.hwnd)
     }
 
     pub fn show(&self, hover: &HoveredVideo, raw_frames: &[Frame], cfg: &SiftConfig) {
@@ -150,17 +163,23 @@ impl OverlayWindow {
             return;
         }
 
+        let frame_count = bitmaps.len();
+        let active_root = HWND(hover.root_hwnd as *mut _);
+        let active_fg = unsafe { GetForegroundWindow() };
+
         STATE.with(|s| {
             let mut st = s.borrow_mut();
             st.clear_bitmaps();
             st.frames = bitmaps;
             st.width = win_w;
             st.height = win_h;
-            st.index = 0; // Hover starts cycling from Frame 1 -> 2 -> 3 -> 4 -> 5
+            st.index = 0; // Hover starts cycling from Frame 1 -> 2 -> ...
             st.visible = true;
             st.show_progress_bar = cfg.show_progress_bar;
             st.active_path = Some(hover.path.clone());
             st.active_item_rect = hover.item_rect;
+            st.active_root = active_root;
+            st.active_fg = active_fg;
         });
 
         unsafe {
@@ -175,7 +194,11 @@ impl OverlayWindow {
             );
             let _ = ShowWindow(self.hwnd, SW_SHOWNOACTIVATE);
             let _ = InvalidateRect(self.hwnd, None, false);
-            let _ = SetTimer(self.hwnd, CYCLE_TIMER_ID, cfg.speed.interval_ms(), None);
+            if frame_count > 1 {
+                let _ = SetTimer(self.hwnd, CYCLE_TIMER_ID, cfg.speed.interval_ms(), None);
+            } else {
+                let _ = KillTimer(self.hwnd, CYCLE_TIMER_ID);
+            }
         }
     }
 
@@ -188,6 +211,8 @@ impl OverlayWindow {
             let mut st = s.borrow_mut();
             st.visible = false;
             st.active_path = None;
+            st.active_root = HWND::default();
+            st.active_fg = HWND::default();
             st.clear_bitmaps();
         });
     }
@@ -276,7 +301,7 @@ unsafe extern "system" fn overlay_wndproc(
                     SelectObject(mem_dc, old);
                     let _ = DeleteDC(mem_dc);
 
-                    if st.show_progress_bar {
+                    if st.show_progress_bar && st.frames.len() > 1 {
                         draw_progress_pills(hdc, st.width, st.height, st.frames.len(), st.index);
                     }
                     draw_frame_border(hdc, st.width, st.height);

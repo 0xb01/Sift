@@ -26,18 +26,22 @@ use windows::Win32::System::Threading::CreateMutexW;
 use windows::Win32::UI::HiDpi::{
     SetProcessDpiAwarenessContext, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2,
 };
+use windows::Win32::UI::Input::KeyboardAndMouse::{
+    GetAsyncKeyState, VIRTUAL_KEY, VK_BACK, VK_DELETE, VK_ESCAPE, VK_LBUTTON, VK_MBUTTON,
+    VK_RBUTTON, VK_RETURN, VK_SPACE, VK_XBUTTON1, VK_XBUTTON2,
+};
 use windows::Win32::UI::Shell::{
     Shell_NotifyIconW, NIF_ICON, NIF_MESSAGE, NIF_TIP, NIM_ADD, NIM_DELETE, NIM_MODIFY,
     NOTIFYICONDATAW,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     AppendMenuW, CreatePopupMenu, CreateWindowExW, DefWindowProcW, DestroyMenu, DispatchMessageW,
-    FindWindowW, GetCursorPos, GetMessageW, GetSystemMetrics, KillTimer, LoadIconW, LoadImageW,
-    PostMessageW, PostQuitMessage, RegisterClassW, RegisterWindowMessageW, SetForegroundWindow,
-    SetTimer, TrackPopupMenu, TranslateMessage, HICON, IDI_APPLICATION, IMAGE_ICON,
-    LR_DEFAULTCOLOR, MF_SEPARATOR, MF_STRING, MSG, SM_CXSMICON, SM_CYSMICON, TPM_BOTTOMALIGN,
-    TPM_LEFTALIGN, WM_APP, WM_COMMAND, WM_DESTROY, WM_LBUTTONDBLCLK, WM_LBUTTONUP, WM_RBUTTONUP,
-    WM_TIMER, WNDCLASSW, WS_EX_TOOLWINDOW,
+    FindWindowW, GetCursorPos, GetForegroundWindow, GetMessageW, GetSystemMetrics, KillTimer,
+    LoadIconW, LoadImageW, PostMessageW, PostQuitMessage, RegisterClassW, RegisterWindowMessageW,
+    SetForegroundWindow, SetTimer, TrackPopupMenu, TranslateMessage, HICON, IDI_APPLICATION,
+    IMAGE_ICON, LR_DEFAULTCOLOR, MF_SEPARATOR, MF_STRING, MSG, SM_CXSMICON, SM_CYSMICON,
+    TPM_BOTTOMALIGN, TPM_LEFTALIGN, WM_APP, WM_COMMAND, WM_DESTROY, WM_LBUTTONDBLCLK, WM_LBUTTONUP,
+    WM_RBUTTONUP, WM_TIMER, WNDCLASSW, WS_EX_TOOLWINDOW,
 };
 use windows_core::{w, PCWSTR, Result};
 use worker::{FrameWorker, WM_APP_FRAMES_READY};
@@ -75,6 +79,7 @@ struct AppState {
     target_progress: f32,
     last_pt: POINT,
     dwell_start: Instant,
+    dwell_fg: HWND,
     probed_this_dwell: bool,
     pending_gen: u64,
     pending_path: Option<PathBuf>,
@@ -194,6 +199,7 @@ fn run() -> Result<()> {
 
         let mut pt = POINT::default();
         let _ = GetCursorPos(&mut pt);
+        let init_fg = GetForegroundWindow();
 
         APP.with(|cell| {
             *cell.borrow_mut() = Some(AppState {
@@ -211,6 +217,7 @@ fn run() -> Result<()> {
                 target_progress: 0.0,
                 last_pt: pt,
                 dwell_start: Instant::now(),
+                dwell_fg: init_fg,
                 probed_this_dwell: false,
                 pending_gen: 0,
                 pending_path: None,
@@ -492,13 +499,39 @@ unsafe fn show_tray_menu(hwnd: HWND, preview_enabled: bool) { unsafe {
     let _ = DestroyMenu(menu);
 }}
 
-fn on_poll_tick() {
-    let mut pt = POINT::default();
+fn poll_dismiss_input() -> bool {
+    const DISMISS_KEYS: [VIRTUAL_KEY; 10] = [
+        VK_LBUTTON,
+        VK_RBUTTON,
+        VK_MBUTTON,
+        VK_XBUTTON1,
+        VK_XBUTTON2,
+        VK_RETURN,
+        VK_ESCAPE,
+        VK_SPACE,
+        VK_BACK,
+        VK_DELETE,
+    ];
+    let mut triggered = false;
     unsafe {
+        for vk in DISMISS_KEYS {
+            if (GetAsyncKeyState(vk.0 as i32) as u16 & 0x8001) != 0 {
+                triggered = true;
+            }
+        }
+    }
+    triggered
+}
+
+fn on_poll_tick() {
+    let dismiss_input = poll_dismiss_input();
+    let mut pt = POINT::default();
+    let cur_fg = unsafe {
         if GetCursorPos(&mut pt).is_err() {
             return;
         }
-    }
+        GetForegroundWindow()
+    };
 
     APP.with(|cell| {
         let mut borrow = cell.borrow_mut();
@@ -513,17 +546,34 @@ fn on_poll_tick() {
             return;
         }
 
-        if app.overlay.is_visible() && !app.overlay.contains_cursor(pt) {
+        let moved = (pt.x - app.last_pt.x).abs() > CURSOR_JITTER_PX
+            || (pt.y - app.last_pt.y).abs() > CURSOR_JITTER_PX;
+
+        if dismiss_input {
+            if app.overlay.is_visible() {
+                app.overlay.hide();
+            }
+            app.worker.cancel_pending();
+            app.pending_path = None;
+            app.last_pt = pt;
+            app.dwell_fg = cur_fg;
+            app.probed_this_dwell = true;
+            return;
+        }
+
+        if app.overlay.is_visible() && !app.overlay.should_stay_visible(pt, cur_fg) {
             app.overlay.hide();
             app.worker.cancel_pending();
             app.pending_path = None;
+            if !moved {
+                app.probed_this_dwell = true;
+            }
         }
 
-        let moved = (pt.x - app.last_pt.x).abs() > CURSOR_JITTER_PX
-            || (pt.y - app.last_pt.y).abs() > CURSOR_JITTER_PX;
         if moved {
             app.last_pt = pt;
             app.dwell_start = Instant::now();
+            app.dwell_fg = cur_fg;
             app.probed_this_dwell = false;
             return;
         }
@@ -532,6 +582,10 @@ fn on_poll_tick() {
             return;
         }
         app.probed_this_dwell = true;
+
+        if !cur_fg.0.is_null() && cur_fg != app.dwell_fg {
+            return;
+        }
 
         if let Some(hover) = app.probe.probe_at_point(pt) {
             if app.overlay.active_path().as_ref() == Some(&hover.path)
@@ -547,10 +601,25 @@ fn on_poll_tick() {
 }
 
 fn on_frames_ready(gen_id: u64) {
-    let mut pt = POINT::default();
-    unsafe {
-        let _ = GetCursorPos(&mut pt);
+    if poll_dismiss_input() {
+        APP.with(|cell| {
+            if let Some(app) = cell.borrow_mut().as_mut() {
+                if app.overlay.is_visible() {
+                    app.overlay.hide();
+                }
+                app.worker.cancel_pending();
+                app.pending_path = None;
+                app.probed_this_dwell = true;
+            }
+        });
+        return;
     }
+
+    let mut pt = POINT::default();
+    let cur_fg = unsafe {
+        let _ = GetCursorPos(&mut pt);
+        GetForegroundWindow()
+    };
 
     APP.with(|cell| {
         let mut borrow = cell.borrow_mut();
@@ -564,6 +633,14 @@ fn on_frames_ready(gen_id: u64) {
         let Some(payload) = app.worker.take_ready(gen_id) else {
             return;
         };
+
+        let root = HWND(payload.hover.root_hwnd as *mut _);
+        if !cur_fg.0.is_null() && cur_fg != app.dwell_fg && cur_fg != root {
+            return;
+        }
+        if !explorer::is_cursor_on_window(pt, root, app.overlay.hwnd()) {
+            return;
+        }
 
         let r = payload.hover.item_rect;
         if pt.x >= r.left - 4 && pt.x <= r.right + 4 && pt.y >= r.top - 4 && pt.y <= r.bottom + 4 {

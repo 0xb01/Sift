@@ -14,8 +14,10 @@ use windows::Win32::UI::Shell::{
     IShellWindows, IWebBrowserApp, SHGetKnownFolderPath, SHGetPathFromIDListW, SID_STopLevelBrowser,
     ShellWindows, KF_FLAG_DEFAULT,
 };
+use windows::Win32::Graphics::Dwm::{DwmGetWindowAttribute, DWMWA_CLOAKED};
 use windows::Win32::UI::WindowsAndMessaging::{
-    FindWindowExW, GetAncestor, GetClassNameW, GetParent, WindowFromPoint, GA_ROOT,
+    FindWindowExW, GetAncestor, GetClassNameW, GetParent, GetWindow, GetWindowRect, IsIconic,
+    IsWindowVisible, WindowFromPoint, GA_ROOT, GW_HWNDNEXT,
 };
 use windows_core::{w, Interface, Result};
 
@@ -24,6 +26,8 @@ pub struct HoveredVideo {
     pub path: PathBuf,
     /// Full Explorer list-item bounds (cursor leaving this hides overlay).
     pub item_rect: RECT,
+    /// Top-level Explorer/Desktop HWND under cursor when hover started.
+    pub root_hwnd: isize,
 }
 
 pub struct ExplorerProbe {
@@ -75,6 +79,7 @@ impl ExplorerProbe {
             Some(HoveredVideo {
                 path: video_path,
                 item_rect,
+                root_hwnd: root.0 as isize,
             })
         }
     }
@@ -211,3 +216,60 @@ fn resolve_video_in_folder(folder: &Path, item_name: &str) -> Option<PathBuf> {
     }
     None
 }
+
+/// Returns `true` if `pt` is still directly over `expected_root` (not occluded by a video player,
+/// popup menu, or other window), ignoring `ignore_hwnd` (the overlay itself) if it overlaps `pt`.
+pub fn is_cursor_on_window(pt: POINT, expected_root: HWND, ignore_hwnd: HWND) -> bool {
+    if expected_root.0.is_null() {
+        return false;
+    }
+    unsafe {
+        let hwnd = WindowFromPoint(pt);
+        if hwnd.0.is_null() {
+            return false;
+        }
+        let root = GetAncestor(hwnd, GA_ROOT);
+        if root == expected_root {
+            return true;
+        }
+        if root == ignore_hwnd {
+            return top_visible_window_below(ignore_hwnd, pt) == Some(expected_root);
+        }
+        false
+    }
+}
+
+unsafe fn top_visible_window_below(start_hwnd: HWND, pt: POINT) -> Option<HWND> { unsafe {
+    let mut cur = start_hwnd;
+    while let Ok(next) = GetWindow(cur, GW_HWNDNEXT) {
+        if next.0.is_null() {
+            break;
+        }
+        cur = next;
+        if !IsWindowVisible(cur).as_bool() || IsIconic(cur).as_bool() {
+            continue;
+        }
+        let mut cloaked: u32 = 0;
+        if DwmGetWindowAttribute(
+            cur,
+            DWMWA_CLOAKED,
+            (&mut cloaked as *mut u32).cast(),
+            std::mem::size_of::<u32>() as u32,
+        )
+        .is_ok()
+            && cloaked != 0
+        {
+            continue;
+        }
+        let mut rect = RECT::default();
+        if GetWindowRect(cur, &mut rect).is_ok()
+            && pt.x >= rect.left
+            && pt.x < rect.right
+            && pt.y >= rect.top
+            && pt.y < rect.bottom
+        {
+            return Some(cur);
+        }
+    }
+    None
+}}
