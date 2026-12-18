@@ -4,7 +4,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::time::UNIX_EPOCH;
 
-const CACHE_MAGIC: &[u8; 8] = b"SIFT0001";
+const CACHE_MAGIC: &[u8; 8] = b"SIFT0002";
 
 pub fn cache_dir() -> Option<PathBuf> {
     let base = std::env::var_os("LOCALAPPDATA")?;

@@ -81,6 +81,49 @@ impl Frame {
         }
     }
 
+    /// Returns `true` if `other` has matching dimensions and is identical or visually near-identical.
+    pub fn is_visually_similar(&self, other: &Frame) -> bool {
+        if self.width != other.width
+            || self.height != other.height
+            || self.bgra.len() != other.bgra.len()
+        {
+            return false;
+        }
+        if self.bgra == other.bgra {
+            return true;
+        }
+        let w = self.width as usize;
+        let h = self.height as usize;
+        if w == 0 || h == 0 {
+            return true;
+        }
+
+        let grid_x = w.min(32);
+        let grid_y = h.min(32);
+        let total_samples = grid_x * grid_y;
+        let mut total_diff: u64 = 0;
+        let mut changed_pixels: usize = 0;
+
+        for gy in 0..grid_y {
+            let y = (gy * h) / grid_y;
+            for gx in 0..grid_x {
+                let x = (gx * w) / grid_x;
+                let idx = (y * w + x) * 4;
+                let db = self.bgra[idx].abs_diff(other.bgra[idx]) as u64;
+                let dg = self.bgra[idx + 1].abs_diff(other.bgra[idx + 1]) as u64;
+                let dr = self.bgra[idx + 2].abs_diff(other.bgra[idx + 2]) as u64;
+                total_diff += db + dg + dr;
+                if db.max(dg).max(dr) > 12 {
+                    changed_pixels += 1;
+                }
+            }
+        }
+
+        let mean_channel_diff = total_diff as f64 / (total_samples * 3) as f64;
+        let changed_ratio = changed_pixels as f64 / total_samples as f64;
+        mean_channel_diff < 2.5 && changed_ratio < 0.015
+    }
+
     /// Creates a top-down 32bpp Win32 HBITMAP owned by the caller.
     pub fn to_hbitmap(&self) -> Result<HBITMAP> {
         let bmi = BITMAPINFO {

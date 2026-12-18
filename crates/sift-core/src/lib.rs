@@ -109,4 +109,53 @@ mod tests {
         cfg.set_frame_count(5); // re-centers to Frame 3 (<= 5)
         assert_eq!(cfg.default_frame, 2);
     }
+
+    #[test]
+    fn duration_scales_hover_frame_count() {
+        let sec = 10_000_000i64;
+        assert_eq!(mf::effective_frame_count(0, 5), 1);
+        assert_eq!(mf::effective_frame_count(sec, 5), 1);
+        assert_eq!(mf::effective_frame_count(2 * sec, 5), 1);
+        assert_eq!(mf::effective_frame_count(3 * sec, 5), 2);
+        assert_eq!(mf::effective_frame_count(5 * sec, 5), 3);
+        assert_eq!(mf::effective_frame_count(5 * sec, 10), 3);
+        assert_eq!(mf::effective_frame_count(10 * sec, 5), 5);
+        assert_eq!(mf::effective_frame_count(60 * sec, 5), 5);
+        assert_eq!(mf::effective_frame_count(60 * sec, 10), 10);
+
+        assert_eq!(mf::hover_ratios_for_duration(sec, 5), vec![0.50]);
+        assert_eq!(mf::hover_ratios_for_duration(5 * sec, 5).len(), 3);
+    }
+
+    #[test]
+    fn visual_similarity_deduplicates_near_identical_frames() {
+        let solid = |b: u8, g: u8, r: u8| {
+            let mut bgra = vec![0u8; 64 * 64 * 4];
+            for px in bgra.chunks_exact_mut(4) {
+                px.copy_from_slice(&[b, g, r, 255]);
+            }
+            Frame {
+                width: 64,
+                height: 64,
+                bgra,
+            }
+        };
+
+        let a = solid(40, 80, 120);
+        let a_noisy = solid(41, 80, 121);
+        let b = solid(40, 80, 140);
+        assert!(a.is_visually_similar(&a));
+        assert!(a.is_visually_similar(&a_noisy));
+        assert!(!a.is_visually_similar(&b));
+
+        // Localized scene change (> 5% of frame) should not be treated as duplicate.
+        let mut partial = a.clone();
+        for y in 0..16 {
+            for x in 0..16 {
+                let idx = (y * 64 + x) * 4;
+                partial.bgra[idx..idx + 4].copy_from_slice(&[200, 200, 200, 255]);
+            }
+        }
+        assert!(!a.is_visually_similar(&partial));
+    }
 }
